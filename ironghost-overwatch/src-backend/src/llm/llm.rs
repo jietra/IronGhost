@@ -1,6 +1,13 @@
 // src/llm/llm.rs
 
-use tokio::net::UnixStream;
+use tokio::net::{
+    UnixStream,
+    TcpStream
+};
+use tokio::io::{
+    AsyncRead,
+    AsyncWrite,
+};
 use async_stream::stream;
 use futures_util::stream::{Stream, StreamExt};
 
@@ -15,16 +22,58 @@ use crate::llm::protocol::{
     write_frame,
     read_frame
 };
+use crate::llm::endpoint::LlmEndpoint;
 
+/**/
 const MAX_OUTPUT_SIZE:      usize    = 512 * 1024;
+/**/
+
+// --------------------------------------------------
+// Generic async stream
+// --------------------------------------------------
+
+trait AsyncStream:
+    AsyncRead + AsyncWrite + Unpin + Send
+{
+}
+
+impl<T> AsyncStream for T
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send
+{
+}
+
+type BoxedStream = Box<dyn AsyncStream>;
+
+// --------------------------------------------------
+// LLM
+// --------------------------------------------------
 
 pub struct LLM {
-    socket_path: String,
+    endpoint: LlmEndpoint,
 }
 
 impl LLM {
-    pub fn new(socket_path: &str) -> Self {
-        Self { socket_path: socket_path.to_string() }
+    pub fn new(endpoint: LlmEndpoint) -> Self {
+        Self { endpoint }
+    }
+
+    async fn connect(&self) -> std::io::Result<BoxedStream> {
+        match &self.endpoint {
+            LlmEndpoint::Unix { path } => {
+                let stream: UnixStream = UnixStream::connect(path).await?;
+
+                Ok(Box::new(stream))
+            }
+
+            LlmEndpoint::Tcp { host, port } => {
+                let stream: TcpStream = TcpStream::connect(
+                        (host.as_str(), *port)
+                    ).await?;
+
+                Ok(Box::new(stream))
+            }
+        }
     }
 
     pub fn stream_generate<'a>(
@@ -34,11 +83,11 @@ impl LLM {
         Item = Result<LlmEvent, LlmError>
     > + 'a {
         stream! {
-            println!("[LLM] connecting to socket {}...", self.socket_path);
+            println!("[LLM] connecting to {}...", self.endpoint);
 
-            // connect to socket
-            let mut socket = match UnixStream::connect(&self.socket_path).await {
-                Ok(socket) => socket,
+            // connect
+            let mut stream = match self.connect().await {
+                Ok(stream) => stream,
 
                 Err(error) => {
                     yield Err(
@@ -48,14 +97,14 @@ impl LLM {
                 }
             };
             
-            println!("[LLM] connected to socket");
+            println!("[LLM] connected to {}", self.endpoint);
 
             // -------------------------
             // Send REQUEST frame
             // -------------------------
 
             if let Err(error) = write_frame(
-                &mut socket,
+                &mut stream,
                 FrameType::Request,
                 prompt.as_bytes(),
             )
@@ -74,7 +123,7 @@ impl LLM {
             let mut output_size = 0usize;
 
             loop {
-                let frame = match read_frame(&mut socket).await {
+                let frame = match read_frame(&mut stream).await {
                     Ok(frame) => frame,
 
                     Err(error) => {
@@ -195,6 +244,10 @@ impl LLM {
         Err(
             LlmError::UnexpectedEof
         )
+    }
+
+    pub fn endpoint(&self) -> &LlmEndpoint {
+        &self.endpoint
     }
     
 }

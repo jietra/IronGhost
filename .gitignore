@@ -1,8 +1,6 @@
-article.*
-article.md
-article.tex
-article.pdf
+article/
 concat_code/
+ironghost.yaml
 ironghost-overwatch/src-backend/src/knowledge_manager/knowledge_manager.rs
 ironghost-overwatch/src-backend/src/knowledge/event.rs
 ironghost-overwatch/src-backend/data/archives

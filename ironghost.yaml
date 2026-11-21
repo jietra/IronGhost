@@ -11,23 +11,31 @@ source_store:
 
 agents:
   strategist:
-    socket: /tmp/agent_strategist.sock
+    type: tcp
+    host: 127.0.0.1
+    port: 55001
 
 workers:
   worker-code:
-    socket: /tmp/worker_code.sock
+    type: unix
+    path: /tmp/worker_code.sock
   worker-observation:
-    socket: /tmp/worker_observation.sock
+    type: unix
+    path: /tmp/worker_observation.sock
   worker-knowledge:
-    socket: /tmp/worker_knowledge.sock
+    type: unix
+    path: /tmp/worker_knowledge.sock
 
 sentinels:
   sentinel-code:
-    socket: /tmp/sentinel_code.sock
+    type: unix
+    path: /tmp/sentinel_code.sock
   sentinel-observation:
-    socket: /tmp/sentinel_observation.sock
+    type: unix
+    path: /tmp/sentinel_observation.sock
   sentinel-knowledge:
-    socket: /tmp/sentinel_knowledge.sock
+    type: unix
+    path: /tmp/sentinel_knowledge.sock
 
 observers:
   web_search:
@@ -35,4 +43,5 @@ observers:
 
 executors:
   executor_orchestrator:
-    socket: /tmp/executor.sock
+    type: unix
+    path: /tmp/executor.sock

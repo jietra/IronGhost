@@ -64,7 +64,7 @@ impl TryFrom<u8> for FrameType {
     }
 }
 
-pub async fn read_frame<R>(stream: &mut R) -> Result<Frame, ProtocolError> where R: AsyncRead + Unpin {
+pub async fn read_frame<R>(stream: &mut R) -> Result<Frame, ProtocolError> where R: AsyncRead + Unpin + ?Sized {
     
     let mut header: [u8; 5] = [0u8; 5];
 
@@ -103,7 +103,7 @@ pub async fn write_frame<W>(
     stream  : &mut W,
     kind    : FrameType,
     payload : &[u8],
-) -> Result<(), ProtocolError> where W: AsyncWrite + Unpin {
+) -> Result<(), ProtocolError> where W: AsyncWrite + Unpin + ?Sized {
 
     if payload.len() > MAX_FRAME_SIZE {
         return Err(

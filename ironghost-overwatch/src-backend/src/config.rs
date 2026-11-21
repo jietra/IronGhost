@@ -34,6 +34,7 @@ use crate::stores::{
 };
 use crate::llm::llm::LLM;
 use crate::workers::dispatcher::Dispatcher;
+use crate::llm::endpoint::LlmEndpoint;
 
 #[derive(Debug, Deserialize)]
 pub struct YamlConfig {
@@ -42,11 +43,11 @@ pub struct YamlConfig {
     
     pub artifact_store  : ArtifactStoreConfig,
     pub source_store    : SourceStoreConfig,
-    pub agents          : HashMap<String, SocketConfig>,
-    pub workers         : HashMap<String, SocketConfig>,
-    pub sentinels       : HashMap<String, SocketConfig>,
+    pub agents          : HashMap<String, LlmEndpoint>,
+    pub workers         : HashMap<String, LlmEndpoint>,
+    pub sentinels       : HashMap<String, LlmEndpoint>,
     pub observers       : ObserverConfig,
-    pub executors       : HashMap<String, SocketConfig>,
+    pub executors       : HashMap<String, LlmEndpoint>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -93,11 +94,6 @@ pub struct SourceStoreConfig {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct SocketConfig {
-    pub socket: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct ObserverConfig {
     pub web_search: WebSearchConfig,
 }
@@ -140,13 +136,13 @@ pub struct SystemRegistry {
     config        : Arc<Config>,                // environment variables
 
     // AI agents
-    agents        : HashMap<String, String>,    // reasoning agents (AI)
-    workers       : HashMap<String, String>,    // specialized agents (AI, bounded memory)
-    sentinels     : HashMap<String, String>,    // sentinels (stateless)
+    agents        : HashMap<String, LlmEndpoint>,    // reasoning agents (AI)
+    workers       : HashMap<String, LlmEndpoint>,    // specialized agents (AI, bounded memory)
+    sentinels     : HashMap<String, LlmEndpoint>,    // sentinels (stateless)
 
     // Deterministical tools
     observers     : ObserverRegistry,           // passive tools: sensors, recon (deterministic)
-    executors     : HashMap<String, String>,    // active tools : actuators (deterministic) (only with isolated environments)
+    executors     : HashMap<String, LlmEndpoint>,    // active tools : actuators (deterministic) (only with isolated environments)
 
     // Stores
     artifact_store: Arc<FilesystemArtifactStore>,   // file system artifact store only for now
@@ -197,11 +193,11 @@ impl SystemRegistry {
 
         Ok(Self {
             config,
-            agents      : cfg.agents.into_iter().map(|(k,v)| (k, v.socket)).collect(),
-            workers     : cfg.workers.into_iter().map(|(k,v)| (k, v.socket)).collect(),
-            sentinels   : cfg.sentinels.into_iter().map(|(k,v)| (k, v.socket)).collect(),
+            agents      : cfg.agents,
+            workers     : cfg.workers,
+            sentinels   : cfg.sentinels,
             observers,
-            executors   : cfg.executors.into_iter().map(|(k,v)| (k, v.socket)).collect(),
+            executors   : cfg.executors,
             artifact_store,
             source_store,
             budget      : cfg.mission.assessment.budget,
@@ -209,12 +205,12 @@ impl SystemRegistry {
     }
 
     // workers and sentinels are resolved (they generic services)
-    pub fn resolve_worker(&self, name: &str) -> Option<&str> {
-        self.workers.get( name ).map(String::as_str)
+    pub fn resolve_worker(&self, name: &str) -> Option<&LlmEndpoint> {
+        self.workers.get( name )
     }
 
-    pub fn resolve_sentinel(&self,name: &str) -> Option<&str> {
-        self.sentinels.get( name ).map(String::as_str)
+    pub fn resolve_sentinel(&self,name: &str) -> Option<&LlmEndpoint> {
+        self.sentinels.get( name )
     }
 
     // cognitive agents are spawned and linked to a Board (they are persistent services)
@@ -225,12 +221,12 @@ impl SystemRegistry {
             board_guard.tx.clone()
         };
 
-        for (name, socket) in &self.agents {
+        for (name, endpoint) in &self.agents {
             let agent: Agent = Agent::new(
                 name,
                 board.clone(),
                 tx.subscribe(),
-                LLM::new(socket),
+                LLM::new(endpoint.clone()),
             );
 
             agent.spawn();

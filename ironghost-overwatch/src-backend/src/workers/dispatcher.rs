@@ -17,6 +17,7 @@ use crate::llm::{
     },
     stream_forwarder::StreamForwarder,
 };
+use crate::llm::endpoint::LlmEndpoint;
 
 // TODO: to be set in config params
 const MAX_RETRIES: usize = 3;
@@ -159,20 +160,22 @@ impl Dispatcher {
         // TODO: link sentinel to worker (e.g. in the yaml, add a sentinel line per worker)
 
         // worker -> llm
-        let socket_path: &str = self.registry
+        let worker_endpoint: LlmEndpoint = self.registry
             .resolve_worker(worker)
+            .cloned()
             .ok_or_else(|| format!("[DISPATCHER] unknown worker {:?}", worker))?;
         
-        let client: LLM = LLM::new(socket_path);
+        let client: LLM = LLM::new(worker_endpoint);
         
-        println!("[DISPATCHER] dispatching task to {}", socket_path);
+        println!("[DISPATCHER] dispatching task to {}", client.endpoint());
 
         // sentinel -> llm
-        let sentinel_socket: &str = self.registry
+        let sentinel_endpoint: LlmEndpoint = self.registry
             .resolve_sentinel(sentinel)
-            .ok_or_else(|| format!("[DISPATCHER] sentinel not found for worker {:?}", worker))?;
+            .cloned()
+            .ok_or_else(|| format!("[DISPATCHER] sentinel {:?} not found for worker {:?}", sentinel, worker))?;
         
-        let sentinel_client: LLM = LLM::new(sentinel_socket);
+        let sentinel_client: LLM = LLM::new(sentinel_endpoint);
 
         // initialize task execution context
         let mut task_context: TaskExecutionContext = TaskExecutionContext {
@@ -203,7 +206,7 @@ impl Dispatcher {
             .map_err(|error| {
                 format!(
                     "[DISPATCHER] worker transport error on {}: {}",
-                    socket_path,
+                    client.endpoint(),
                     error,
                 )
             })?;
@@ -218,7 +221,7 @@ impl Dispatcher {
             if worker_full_output.is_empty() {
                 return Err(format!(
                     "[DISPATCHER] worker on {} did not send any content.",
-                    socket_path
+                    client.endpoint()
                 ));
             }
 
@@ -234,7 +237,7 @@ impl Dispatcher {
 
             task_context.previous_output = Some(worker_full_output.clone());
 
-            println!("[DISPATCHER] worker output for task [{}] transferred to sentinel {}", task, sentinel_socket);
+            println!("[DISPATCHER] worker output for task [{}] transferred to sentinel {}", task, sentinel_client.endpoint());
             
             // --------------------
             // sentinel validation
@@ -253,7 +256,7 @@ impl Dispatcher {
             .map_err(|error| {
                 format!(
                     "[DISPATCHER] sentinel transport error on {}: {}",
-                    sentinel_socket,
+                    sentinel_client.endpoint(),
                     error,
                 )
             })?;
