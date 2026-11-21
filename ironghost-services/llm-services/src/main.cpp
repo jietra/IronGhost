@@ -1,7 +1,7 @@
 #include "config.hpp"
 #include "llm.hpp"
 #include "llm_handler.hpp"
-#include "uds_server.hpp"
+#include "server.hpp"
 #include "utils.hpp"
 
 #include <iostream>
@@ -36,7 +36,7 @@ int main(
         std::cout
             << "[SERVICE] "         << config.id            << "\n"
             << "  MODEL_PATH =["    << config.model_path    << "]\n"
-            << "  SOCKET_PATH=["    << config.socket_path   << "]\n\n";
+            << "  SOCKET_PATH=["    << config.endpoint.to_string()   << "]\n\n";
         
         std::cout
             << "  -------------------------------------------------------------------\n"
@@ -78,9 +78,9 @@ int main(
 
         LLMHandler handler(llm);
 
-        UDSServer server(
+        LLMServer server(
             llm,
-            config.socket_path,
+            config.endpoint,
             handler
         );
 

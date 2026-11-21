@@ -1,6 +1,6 @@
 mission:
   assessment:
-    budget: 5
+    budget: 20
 
 artifact_store:
   root: ./data/artifacts

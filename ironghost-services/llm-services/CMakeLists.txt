@@ -45,9 +45,9 @@ add_executable(
     src/config.cpp
     src/llm.cpp
     src/llm_handler.cpp
-    src/uds_server.cpp
+    src/server.cpp
+    src/server_protocol.cpp
     src/utils.cpp
-    src/uds_protocol.cpp
 )
 
 target_include_directories(

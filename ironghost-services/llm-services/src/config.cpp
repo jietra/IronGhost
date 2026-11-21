@@ -182,6 +182,95 @@ namespace {
         );
     }
 
+    ServerTransport parse_transport(
+        const std::string& raw_transport,
+        const std::string& context
+    ) {
+        if (raw_transport == "unix") {
+            return ServerTransport::Unix;
+        }
+
+        if (raw_transport == "tcp") {
+            return ServerTransport::Tcp;
+        }
+
+        throw std::runtime_error(
+            context
+            + ": invalid transport type '"
+            + raw_transport
+            + "'; expected 'unix' or 'tcp'"
+        );
+    }
+
+    ServerEndpoint load_endpoint(
+        const YAML::Node&   service,
+        const std::string&  context
+    ) {
+        const YAML::Node transport_node =
+            service["transport"];
+
+        if (!transport_node) {
+            throw std::runtime_error(
+                context + ": missing required 'transport' section"
+            );
+        }
+
+        ServerEndpoint endpoint;
+
+        const std::string transport_type =
+            required<std::string>(
+                transport_node,
+                "type",
+                context + ".transport"
+            );
+
+        endpoint.transport =
+            parse_transport(
+                transport_type,
+                context + ".transport"
+            );
+
+        switch (endpoint.transport) {
+            case ServerTransport::Unix:
+                endpoint.socket_path =
+                    required<std::string>(
+                        transport_node,
+                        "path",
+                        context + ".transport"
+                    );
+
+                break;
+
+            case ServerTransport::Tcp:
+                endpoint.bind_address =
+                    required<std::string>(
+                        transport_node,
+                        "address",
+                        context + ".transport"
+                    );
+
+                const int32_t port =
+                    required<int32_t>(
+                        transport_node,
+                        "port",
+                        context + ".transport"
+                    );
+
+                if (port < 1 || port > 65535) {
+                    throw std::runtime_error(
+                        context
+                        + ".transport: port must be between 1 and 65535"
+                    );
+                }
+
+                endpoint.port = static_cast<uint16_t>(port);
+
+                break;
+        }
+
+        return endpoint;
+    }
+
 } // namespace
 
 ServiceConfig load_service_config(
@@ -284,10 +373,9 @@ ServiceConfig load_service_config(
     const std::string context =
         "service '" + service_id + "'";
 
-    config.socket_path =
-        required<std::string>(
+    config.endpoint =
+        load_endpoint(
             service,
-            "socket",
             context
         );
 
@@ -339,11 +427,33 @@ ServiceConfig load_service_config(
         );
     }
 
-    if (config.socket_path.empty()) {
-        throw std::runtime_error(
-            context
-            + ": socket must not be empty"
-        );
+    switch (config.endpoint.transport) {
+        case ServerTransport::Unix:
+            if (config.endpoint.socket_path.empty()) {
+                throw std::runtime_error(
+                    context
+                    + ": transport.path must not be empty for Unix transport"
+                );
+            }
+
+            break;
+
+        case ServerTransport::Tcp:
+            if (config.endpoint.bind_address.empty()) {
+                throw std::runtime_error(
+                    context
+                    + ": transport.address must not be empty for TCP transport"
+                );
+            }
+
+            if (config.endpoint.port == 0) {
+                throw std::runtime_error(
+                    context
+                    + ": transport.port must be between 1 and 65535"
+                );
+            }
+
+            break;
     }
 
     if (config.sampling.max_tokens <= 0) {

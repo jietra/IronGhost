@@ -23,7 +23,9 @@ defaults:
 services:
   strategist:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/agent_strategist.sock
+    transport:
+      type: unix
+      path: /tmp/agent_strategist.sock
     system_prompt: config/prompts/agent_strategist.txt
     grammar: config/grammars/agent_strategist.gbnf
   
@@ -32,25 +34,33 @@ services:
 
   worker-observation:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/worker_observation.sock
+    transport:
+      type: unix
+      path: /tmp/worker_observation.sock
     system_prompt: config/prompts/worker_observation.txt
     grammar: config/grammars/worker_observation.gbnf
 
   worker-knowledge:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/worker_knowledge.sock
+    transport:
+      type: unix
+      path: /tmp/worker_knowledge.sock
     system_prompt: config/prompts/worker_knowledge.txt
     grammar: config/grammars/worker_knowledge.gbnf
   
   worker-code:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/worker_code.sock
+    transport:
+      type: unix
+      path: /tmp/worker_code.sock
     system_prompt: config/prompts/worker_code.txt
     grammar: config/grammars/worker_code.gbnf
 
   sentinel-observation:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/sentinel_observation.sock
+    transport:
+      type: unix
+      path: /tmp/sentinel_observation.sock
     system_prompt: config/prompts/sentinel_observation.txt
     grammar: config/grammars/sentinel_observation.gbnf
 
@@ -59,7 +69,9 @@ services:
 
   sentinel-knowledge:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/sentinel_knowledge.sock
+    transport:
+      type: unix
+      path: /tmp/sentinel_knowledge.sock
     system_prompt: config/prompts/sentinel_knowledge.txt
     grammar: config/grammars/sentinel_knowledge.gbnf
 
@@ -68,7 +80,9 @@ services:
 
   sentinel-code:
     model: ../models/<your_model_for_this_service.gguf>
-    socket: /tmp/sentinel_code.sock
+    transport:
+      type: unix
+      path: /tmp/sentinel_code.sock
     system_prompt: config/prompts/sentinel_code.txt
     grammar: config/grammars/sentinel_code.gbnf
 

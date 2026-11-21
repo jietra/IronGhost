@@ -1,5 +1,5 @@
-#include "uds_server.hpp"
-#include "uds_protocol.hpp"
+#include "server.hpp"
+#include "server_protocol.hpp"
 
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -10,15 +10,18 @@
 #include <cstring>
 #include <iostream>
 #include <cerrno>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <utility>
 
-UDSServer* UDSServer::instance = nullptr;
+LLMServer* LLMServer::instance = nullptr;
 
-UDSServer::UDSServer(LLM& llm, const std::string& socket_path, Handler handler)
-    : socket_path(socket_path), handler(handler), llm(llm) {
+LLMServer::LLMServer(LLM& llm, ServerEndpoint endpoint, Handler handler)
+    : endpoint(std::move(endpoint)), handler(std::move(handler)), llm(llm) {
     
     // creation of the self-interrupt pipe
     if (pipe(shutdown_pipe) < 0) {
-        perror("[UDS] pipe creation failed");
+        perror("[SERVER] pipe creation failed");
         std::exit(1);
     }
 
@@ -28,20 +31,22 @@ UDSServer::UDSServer(LLM& llm, const std::string& socket_path, Handler handler)
     instance = this;
 }
 
-UDSServer::~UDSServer() {
+LLMServer::~LLMServer() {
     if (server_fd >= 0) close(server_fd);
     if (shutdown_pipe[0] >= 0) close(shutdown_pipe[0]);
     if (shutdown_pipe[1] >= 0) close(shutdown_pipe[1]);
-    unlink(socket_path.c_str());
+    if (endpoint.transport == ServerTransport::Unix) {
+        unlink(endpoint.socket_path.c_str());
+    }
 }
 
-void UDSServer::signal_handler(int) {
+void LLMServer::signal_handler(int) {
     if (instance) {
         instance->stop();
     }
 }
 
-void UDSServer::stop() {
+void LLMServer::stop() {
     llm.request_cancel();
 
     if (running.exchange(false)) {
@@ -54,46 +59,127 @@ void UDSServer::stop() {
     }
 }
 
-int UDSServer::create_socket() {
+int LLMServer::create_socket() {
+    switch (endpoint.transport) {
+        case ServerTransport::Unix:
+            return create_socket_uds();
+
+        case ServerTransport::Tcp:
+            return create_socket_tcp();
+    }
+
+    throw std::runtime_error(
+        "[SERVER] Unsupported server transport"
+    );
+}
+
+int LLMServer::create_socket_uds() {
     // clean previous socket
-    unlink(socket_path.c_str());
+    unlink(endpoint.socket_path.c_str());
 
     // create socket
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);   // file descriptor
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);   // file descriptor
     if (fd < 0) {
-        std::cerr << "[UDS] ERROR: cannot create UDS socket" << std::endl;
-        std::exit(1);
+        throw std::runtime_error(
+            "[UDS] ERROR: cannot create UDS socket"
+        );
     }
 
     // prepare address
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+    std::strncpy(addr.sun_path, endpoint.socket_path.c_str(), sizeof(addr.sun_path) - 1);
 
     // binder
-    if (bind(fd, (sockaddr*)&addr, sizeof(addr)) < 0) {
-        std::cerr << "[UDS] ERROR: cannot bind UDS socket: " << socket_path << std::endl;
-        std::exit(1);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        close(fd);
+        throw std::runtime_error(
+            "[UDS] ERROR: cannot bind UDS socket: " + endpoint.socket_path
+        );
     }
 
     // listen
     if (listen(fd, 8) < 0) {
-        std::cerr << "[UDS] ERROR: cannot listen on UDS socket" << std::endl;
-        std::exit(1);
+        close(fd);
+        throw std::runtime_error(
+            "[UDS] ERROR: cannot listen on UDS socket"
+        );
     }
 
     return fd;
 }
 
-void UDSServer::run() {
+int LLMServer::create_socket_tcp() {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (fd < 0) {
+        throw std::runtime_error(
+            "[TCP] ERROR: cannot create TCP socket"
+        );
+    }
+
+    int yes = 1;
+
+    setsockopt(
+        fd,
+        SOL_SOCKET,
+        SO_REUSEADDR,
+        &yes,
+        sizeof(yes)
+    );
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(endpoint.port);
+
+    if (
+        inet_pton(
+            AF_INET,
+            endpoint.bind_address.c_str(),
+            &addr.sin_addr
+        ) != 1
+    ) {
+        close(fd);
+        throw std::runtime_error(
+            "[TCP] ERROR: invalid TCP bind address"
+        );
+    }
+
+    if (
+        bind(
+            fd,
+            reinterpret_cast<sockaddr*>(&addr),
+            sizeof(addr)
+        ) < 0
+    ) {
+        close(fd);
+        throw std::runtime_error(
+            "[TCP] ERROR: cannot bind TCP socket"
+        );
+    }
+
+    if (listen(fd, 8) < 0) {
+        close(fd);
+        throw std::runtime_error(
+            "[TCP] ERROR: cannot listen on TCP socket"
+        );
+    }
+
+    return fd;
+}
+
+void LLMServer::run() {
     // catch interrupts
-    std::signal(SIGINT,  UDSServer::signal_handler);
-    std::signal(SIGTERM, UDSServer::signal_handler);
+    std::signal(SIGINT,  LLMServer::signal_handler);
+    std::signal(SIGTERM, LLMServer::signal_handler);
 
-    server_fd = create_socket();
-    running = true;
+    server_fd   = create_socket();
+    running     = true;
 
-    std::cout << "[UDS] LLM server listening on UDS " << socket_path << std::endl;
+    std::cout
+        << "[SERVER] listening on "
+        << endpoint.to_string()
+        << '\n';
 
     while (running) {
         fd_set readfds;
@@ -126,7 +212,7 @@ void UDSServer::run() {
             if (client_fd < 0) continue;
 
             std::cout
-                << "[UDS] accepted client fd="
+                << "[SERVER] accepted client fd="
                 << client_fd
                 << '\n';
 
@@ -141,7 +227,7 @@ void UDSServer::run() {
                         piece
                     )) {
                         std::cerr
-                            << "[UDS] Client disconnected; "
+                            << "[SERVER] Client disconnected; "
                             << "cancelling generation\n";
 
                         llm.request_cancel();
@@ -188,11 +274,11 @@ void UDSServer::run() {
                 terminal_payload
             )) {
                 std::cerr
-                    << "[UDS] failed to send END frame\n";
+                    << "[SERVER] failed to send END frame\n";
             }
 
             std::cout
-                << "[UDS] generation end fd="
+                << "[SERVER] generation end fd="
                 << client_fd
                 << '\n';
 
@@ -201,7 +287,7 @@ void UDSServer::run() {
             close(client_fd);
 
             std::cout
-                << "[UDS] closed client fd="
+                << "[SERVER] closed client fd="
                 << client_fd
                 << '\n';
 
@@ -221,13 +307,13 @@ void UDSServer::run() {
         }
     }
 
-    std::cout << "\n[UDS] Cleaning up resources..." << std::endl;
+    std::cout << "\n[SERVER] Cleaning up resources..." << std::endl;
     
     // RAII destructors will handle closing file descriptors and unlinking the socket path
 }
 
 // Send response to the client. Only used for non-streaming responses.
-void UDSServer::send_response(int client_fd, const std::string& response) {
+void LLMServer::send_response(int client_fd, const std::string& response) {
 
     if (!send_frame(
         client_fd,
@@ -235,6 +321,6 @@ void UDSServer::send_response(int client_fd, const std::string& response) {
         response
     )) {
         std::cerr
-            << "[UDS] failed to send response\n";
+            << "[SERVER] failed to send response\n";
     }
 }
