@@ -1,5 +1,6 @@
 #include "llm.hpp"
 #include <iostream>
+#include <ostream>
 #include <string>
 #include <vector>
 #include <cstring>
@@ -62,6 +63,7 @@ LLM::LLM(
 
     // LLM.messages and LLM.text_storage init
     add_message("system", system_prompt);
+    prefill_system_prompt();
 }
 
 void LLM::add_message(const std::string& role, const std::string& content) {
@@ -140,13 +142,14 @@ GenerationResult LLM::generate(const std::string& user_prompt) {
 
     // run LLM on formatted (last) prompt
     GenerationResult response = run_llm(full_prompt);
-
-    // add response to messages if statefull
+    
+    // In amnesia mode, the server will reset the LLM only
+    // after the terminal frame has been sent to the client.
     if (amnesia) {
-        reset_all();
         return response;
     }
-    
+
+    // add response to messages if statefull
     if (
         response.reason == GenerationStopReason::EndOfGeneration
     ) {
@@ -392,6 +395,7 @@ void LLM::reset_messages() {
     reset_kv_cache();
 
     add_message("system", system_prompt);
+    prefill_system_prompt();
 }
 
 void LLM::reset_all() {
@@ -401,6 +405,7 @@ void LLM::reset_all() {
     reset_context();
 
     add_message("system", system_prompt);
+    prefill_system_prompt();
 }
 
 void LLM::reset_kv_cache() {
@@ -428,6 +433,14 @@ void LLM::reset_context() {
     cparams.n_batch     = ctx_size_requested;   // when model uses flash attention, it has strict rules checking n_batch.
 
     ctx = llama_init_from_model(model, cparams);
+
+    if (!ctx) {
+        throw std::runtime_error(
+            "[LLM] cannot recreate llama context"
+        );
+    }
+
+    n_ctx = llama_n_ctx(ctx);
 
     reset_sampler(sampling_params);
     reset_kv_cache();
@@ -526,4 +539,208 @@ bool is_generation_error(
     }
 
     return true;
+}
+
+void LLM::prefill_system_prompt() {
+    if (!ctx) {
+        throw std::runtime_error(
+            "[LLM] cannot prefill system prompt without context"
+        );
+    }
+
+    if (messages.size() != 1) {
+        throw std::logic_error(
+            "[LLM] system prefill expects exactly one message"
+        );
+    }
+
+    // 1. Apply chat template
+    int32_t len = llama_chat_apply_template(
+        chat_template.c_str(),
+        messages.data(),
+        messages.size(),
+        false,  // no add_assistant
+        nullptr,
+        0
+    );
+
+    if (len < 0) {
+        throw std::runtime_error(
+            "[LLM] failed to format system prompt"
+        );
+    }
+
+    std::vector<char> formatted(static_cast<size_t>(len));
+
+    len = llama_chat_apply_template(
+        chat_template.c_str(),
+        messages.data(),
+        messages.size(),
+        false,
+        formatted.data(),
+        static_cast<int32_t>(formatted.size())
+    );
+
+    if (len < 0) {
+        throw std::runtime_error(
+            "[LLM] failed to format system prompt"
+        );
+    }
+
+    std::string prompt(
+        formatted.data(),
+        static_cast<size_t>(len)
+    );
+
+
+    // 2. Tokenize
+    const int32_t token_count = llama_tokenize(
+        vocab,
+        prompt.c_str(),
+        prompt.size(),
+        nullptr,
+        0,
+        true,   // first token
+        true
+    );
+
+    if (token_count >= 0) {
+        throw std::runtime_error(
+            "[LLM] unexpected tokenizer sizing result"
+        );
+    }
+
+    const int32_t n_tokens = -token_count;
+
+    if (n_tokens <= 0) {
+        throw std::runtime_error(
+            "[LLM] formatted system prompt produced no tokens"
+        );
+    }
+
+    if (n_tokens > static_cast<int32_t>(n_ctx)) {
+        throw std::runtime_error(
+            "[LLM] system prompt exceeds context capacity"
+        );
+    }
+
+    std::vector<llama_token> tokens(static_cast<size_t>(n_tokens));
+
+    const int32_t tokenized = llama_tokenize(
+        vocab,
+        prompt.c_str(),
+        prompt.size(),
+        tokens.data(),
+        n_tokens,
+        true,
+        true
+    );
+
+    if (tokenized < 0) {
+        throw std::runtime_error(
+            "[LLM] failed to tokenize system prompt"
+        );
+    }
+
+    // 3. Prefill KV cache
+    llama_batch batch = llama_batch_get_one(
+        tokens.data(),
+        tokenized
+    );
+
+    const int32_t decode_result = llama_decode(ctx, batch);
+
+    if (decode_result != 0) {
+        throw std::runtime_error(
+            "[LLM] failed to decode system prompt, ret = " +
+            std::to_string(decode_result)
+        );
+    }
+
+    // 4. Sync kv cursors
+    sys_kv_len       = static_cast<size_t>(len);
+    sys_kv_len_token = tokenized;//n_tokens
+    kv_len           = sys_kv_len;
+    kv_len_token     = sys_kv_len_token;
+
+}
+
+bool LLM::restore_system_prefix() {
+    if (!ctx) {
+        throw std::logic_error(
+            "[LLM] restore_system_prefix called without context"
+        );
+    }
+
+    llama_memory_t memory = llama_get_memory(ctx);
+
+    if (!memory) {
+        throw std::runtime_error(
+            "[LLM] context has no memory"
+        );
+    }
+
+    // sequence 0, llama_batch_get_one() use sequence
+    constexpr llama_seq_id seq_id = 0;
+
+    // delete [sys_kv_len_token, +inf[ and keep [0, sys_kv_len_token[.
+    const bool removed = llama_memory_seq_rm(
+        memory,
+        seq_id,
+        static_cast<llama_pos>(sys_kv_len_token),
+        -1
+    );
+
+    if (!removed) {
+        std::cout << "[LLM] model memory does not support partial rollback to the system prefix" << std::endl;
+        return false;
+    }
+
+    // restore logical history.
+    text_storage.clear();
+    messages.clear();
+    add_message("system", system_prompt);
+
+    // restore cursors.
+    kv_len          = sys_kv_len;
+    kv_len_token    = sys_kv_len_token;
+
+    // reset sampler.
+    llama_sampler_reset(sampler);
+
+    return true;
+}
+
+void LLM::prepare_next_request() {
+    if (!amnesia) {
+        return;
+    }
+
+    if (reset_strategy != ResetStrategy::FullReset) {
+        try {
+            if (restore_system_prefix()) {
+                reset_strategy = ResetStrategy::PartialRollback;
+                return;
+            }
+
+            // Normal case: the model does not support partial rollback.
+            reset_strategy = ResetStrategy::FullReset;
+
+            std::cout << "[LLM] Partial rollback unsupported; using full reset for future requests\n";
+
+        } catch (const std::exception& error) {
+
+            // fallback
+            //reset_strategy = ResetStrategy::FullReset;
+            // no fallback: don't conclude that partial rollback is permanently unsupported.
+            
+            std::cerr
+                << "[LLM] Partial rollback failed unexpectedly: "
+                << error.what()
+                << "; using full reset for future requests\n";
+        }
+    }
+
+    reset_all();
+
 }

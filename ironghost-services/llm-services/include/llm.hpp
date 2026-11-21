@@ -38,6 +38,12 @@ enum class GenerationStopReason {
     Unknown
 };
 
+enum class ResetStrategy {
+    Unknown,
+    PartialRollback,
+    FullReset
+};
+
 const char* stop_reason_to_string(GenerationStopReason reason);
 
 bool is_generation_error(GenerationStopReason reason);
@@ -120,6 +126,8 @@ public:
         );
     }
 
+    void prepare_next_request();
+
 private:
     std::string         system_prompt;
     int32_t             n_threads;          // context parameter n_threads
@@ -146,6 +154,9 @@ private:
     size_t              kv_len       = 0;   // nb of chars  encoded in KV-cache
     int32_t             kv_len_token = 0;   // nb of tokens encoded in KV-cache
 
+    size_t              sys_kv_len       = 0;   // nb of bytes  encoded for sys prompt
+    int32_t             sys_kv_len_token = 0;   // nb of tokens encoded for sys prompt
+
     /// @brief Add a message to the conversation history
     /// @param role 
     /// @param content 
@@ -163,5 +174,9 @@ private:
     std::atomic<bool> cancel_requested{false};
 
     std::string token_to_piece(llama_token token) const;
+
+    void prefill_system_prompt();
+    bool restore_system_prefix();
+    ResetStrategy reset_strategy = ResetStrategy::Unknown;
 
 };

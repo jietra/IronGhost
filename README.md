@@ -748,7 +748,7 @@ For development and Runner testing, a Mission Graph can currently be injected di
       "kind": "task",
       "title": "Validate supported findings",
       "description": "Create controlled tests for findings that have sufficient supporting evidence.",
-      "worker": "coder"
+      "worker": "worker-code"
     }
   ],
   "edges": [

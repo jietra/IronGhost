@@ -205,6 +205,19 @@ void UDSServer::run() {
                 << client_fd
                 << '\n';
 
+            // The response has been handed off before we pay the cost of
+            // preparing the LLM for the next request.
+            const auto reset_start = std::chrono::steady_clock::now();
+            
+            llm.prepare_next_request();
+
+            const auto reset_end = std::chrono::steady_clock::now();
+
+            std::cout
+                << "[LLM] Preparing next request took "
+                << std::chrono::duration_cast<std::chrono::milliseconds>(reset_end - reset_start).count()
+                << " ms\n";
+
         }
     }
 
