@@ -1,3 +1,25 @@
+defaults:
+  runtime:
+    context_size: 32768
+    threads: 8
+    gpu_layers: 99
+
+  sampling:
+    temperature: 0.2
+    top_p: 0.95
+    top_k: 40
+    min_p: 0.05
+    penalty_last_n: 512
+    penalty_repeat: 1.15
+    penalty_freq: 0.0
+    penalty_present: 0.0
+    max_tokens: 8192
+
+  behavior:
+    amnesia: true
+    enable_debug: false
+    print_prompt: false
+
 mission:
   assessment:
     budget: 20
@@ -9,33 +31,136 @@ source_store:
   root: ./data/sources
   max_size_mb: 10
 
-agents:
+services:
+
   strategist:
-    type: tcp
-    host: 127.0.0.1
-    port: 55001
+    role: agent
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/agent_strategist.txt
+    grammar: config/grammars/agent_strategist.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/agent_strategist.sock
+    
+    # specials parameters:
+    behavior:
+      amnesia: true
+    
+    # service pool:
+    instances:
+      strategist-1:
+        type: unix
+        path: /tmp/ironghost-backends/agent_strategist_1.sock
 
-workers:
   worker-code:
-    type: unix
-    path: /tmp/worker_code.sock
-  worker-observation:
-    type: unix
-    path: /tmp/worker_observation.sock
-  worker-knowledge:
-    type: unix
-    path: /tmp/worker_knowledge.sock
+    role: worker
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/worker_code.txt
+    grammar: config/grammars/worker_code.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/worker_code.sock
 
-sentinels:
+    # service pool:
+    instances:
+      worker-code-1:
+        type: unix
+        path: /tmp/ironghost-backends/worker_code_1.sock
+
+  worker-observation:
+    role: worker
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/worker_observation.txt
+    grammar: config/grammars/worker_observation.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/worker_observation.sock
+
+    # service pool:
+    instances:
+      worker-observation-1:
+        type: tcp             # example of TCP over IP (e.g. for multi-machine service pool)
+        host: 10.10.10.2      # for example IP of your second machine where the service runs
+        port: 55001
+      #worker-observation-2:  # for example with an additional worker on main host
+      #  type: unix
+      #  path: /tmp/ironghost-backends/worker_observation_2.sock
+    
+  worker-knowledge:
+    role: worker
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/worker_knowledge.txt
+    grammar: config/grammars/worker_knowledge.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/worker_knowledge.sock
+
+    # service pool:
+    instances:
+      worker-knowledge-1:
+        type: tcp           # example of TCP over IP (e.g. for multi-machine service pool)
+        host: 10.10.10.3    # for example IP of your third machine where the service runs
+        port: 55002
+      #worker-knowledge-2:  # for example with an additional worker on main host
+      #  type: unix
+      #  path: /tmp/ironghost-backends/worker_knowledge_2.sock
+
   sentinel-code:
-    type: unix
-    path: /tmp/sentinel_code.sock
+    role: sentinel
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/sentinel_code.txt
+    grammar: config/grammars/sentinel_code.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/sentinel_code.sock
+    
+    # specials parameters:
+    sampling:
+      temperature: 0.1
+
+    # service pool:
+    instances:
+      sentinel-code-1:
+        type: unix
+        path: /tmp/ironghost-backends/sentinel_code.sock
+    
   sentinel-observation:
-    type: unix
-    path: /tmp/sentinel_observation.sock
+    role: sentinel
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/sentinel_observation.txt
+    grammar: config/grammars/sentinel_observation.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/sentinel_observation.sock
+    
+    # specials parameters:
+    sampling:
+      temperature: 0.1
+
+    # service pool:
+    instances:
+      sentinel-observation-1:
+        type: unix
+        path: /tmp/ironghost-backends/sentinel_observation.sock
+
   sentinel-knowledge:
-    type: unix
-    path: /tmp/sentinel_knowledge.sock
+    role: sentinel
+    model: ../models/<your_model>.gguf
+    system_prompt: config/prompts/sentinel_knowledge.txt
+    grammar: config/grammars/sentinel_knowledge.gbnf
+    endpoint:
+      type: unix
+      path: /tmp/ironghost-services/sentinel_knowledge.sock
+    
+    # specials parameters:
+    sampling:
+      temperature: 0.1
+
+    # service pool:
+    instances:
+      sentinel-knowledge-1:
+        type: unix
+        path: /tmp/ironghost-backends/sentinel_knowledge.sock
 
 observers:
   web_search:

@@ -43,10 +43,12 @@ pub struct YamlConfig {
     
     pub artifact_store  : ArtifactStoreConfig,
     pub source_store    : SourceStoreConfig,
-    pub agents          : HashMap<String, LlmEndpoint>,
-    pub workers         : HashMap<String, LlmEndpoint>,
-    pub sentinels       : HashMap<String, LlmEndpoint>,
+    
+    pub services        : HashMap<String, ServiceConfig>,
+
     pub observers       : ObserverConfig,
+
+    #[serde(default)]
     pub executors       : HashMap<String, LlmEndpoint>,
 }
 
@@ -91,6 +93,20 @@ pub struct ArtifactStoreConfig {
 pub struct SourceStoreConfig {
     pub root        : String,
     pub max_size_mb : u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceRole {
+    Agent,
+    Worker,
+    Sentinel,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ServiceConfig {
+    pub role    : ServiceRole,
+    pub endpoint: LlmEndpoint,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,11 +207,40 @@ impl SystemRegistry {
             web_reader      : WebReader::new(),
         };
 
+        let mut agents   : HashMap<String, LlmEndpoint> = HashMap::new();
+        let mut workers  : HashMap<String, LlmEndpoint> = HashMap::new();
+        let mut sentinels: HashMap<String, LlmEndpoint> = HashMap::new();
+
+        for (name, service) in cfg.services {
+            match service.role {
+                ServiceRole::Agent => {
+                    agents.insert(
+                        name,
+                        service.endpoint,
+                    );
+                }
+
+                ServiceRole::Worker => {
+                    workers.insert(
+                        name,
+                        service.endpoint,
+                    );
+                }
+
+                ServiceRole::Sentinel => {
+                    sentinels.insert(
+                        name,
+                        service.endpoint,
+                    );
+                }
+            }
+}
+
         Ok(Self {
             config,
-            agents      : cfg.agents,
-            workers     : cfg.workers,
-            sentinels   : cfg.sentinels,
+            agents,
+            workers,
+            sentinels,
             observers,
             executors   : cfg.executors,
             artifact_store,

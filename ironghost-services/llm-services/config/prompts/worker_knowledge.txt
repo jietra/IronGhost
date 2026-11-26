@@ -321,6 +321,22 @@ Preserve qualifiers such as:
 
 Do NOT silently remove these qualifiers during consolidation.
 
+Evidence_ids must contain unique source IDs only. Never duplicate an evidence ID within a claim.
+Preserve existing evidence IDs only when they remain relevant to the claim. Add only evidence IDs directly supporting that claim.
+
+EVIDENCE RULES
+==============
+
+evidence_ids may reference ONLY source IDs explicitly present in:
+- CURRENT CARD
+- NEW OBSERVER ARTIFACT
+
+Never infer, construct, guess, or invent a source ID from a file path,
+framework convention, project structure, or prior knowledge.
+
+If no provided source supports a claim, use status "Undetermined"
+rather than inventing evidence.
+
 --------------------------------------------------
 LOCAL FACTS VS SYSTEM CONSEQUENCES
 --------------------------------------------------
