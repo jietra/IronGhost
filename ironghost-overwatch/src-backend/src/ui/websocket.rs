@@ -60,11 +60,13 @@ async fn handle_connection(
                 board_guard.tx.subscribe()
             };
         
+            /*
             while let Ok(event) = rx.recv().await {
                 if let Ok(json) = serde_json::to_string(&event) {
                     let _ = ws_tx.lock().await.send(Message::Text(json)).await;
                 }
             }
+            */
 
             loop {
                 let event: BoardEvent = match rx.recv().await {

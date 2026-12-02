@@ -80,8 +80,28 @@ impl Agent {
 
     pub async fn run(mut self) {
         loop {
-            let Some(event) = self.recv_event().await
-                else { continue; };
+            let event = match self.rx.recv().await {
+                Ok(event) => event,
+
+                Err(RecvError::Lagged(skipped)) => {
+                    eprintln!(
+                        "[AGENT] WARNING: agent {} skipped {} messages",
+                        self.name,
+                        skipped
+                    );
+
+                    continue;
+                }
+
+                Err(RecvError::Closed) => {
+                    eprintln!(
+                        "[AGENT] agent {} broadcast channel closed",
+                        self.name
+                    );
+
+                    break;
+                }
+            };
 
             if let Err(error) = self.handle_event(event).await {
                 eprintln!(
@@ -89,25 +109,6 @@ impl Agent {
                     self.name,
                     error
                 );
-            }
-        }
-    }
-
-    async fn recv_event( &mut self ) -> Option<BoardEvent> {
-
-        match self.rx.recv().await {
-
-            Ok(event) =>
-                Some(event),
-
-            Err(RecvError::Lagged(skipped)) => {
-                eprintln!("[AGENT] WARNING: agent {} skipped {} messages", self.name, skipped);
-                None
-            }
-
-            Err(RecvError::Closed) => {
-                eprintln!("[AGENT] WARNING: agent {} broadcast channel closed", self.name);
-                None
             }
         }
     }
@@ -236,7 +237,7 @@ impl Agent {
     async fn refresh_source_tree( &mut self ) -> Result<()> {
 
         let registry: Arc<SystemRegistry> = {
-            let board = self.board.lock().await;
+            let board: MutexGuard<'_, Board> = self.board.lock().await;
             Arc::clone(&board.registry)
         };
         
@@ -305,6 +306,7 @@ impl Agent {
             };
 
             // 4. Force Finish if budget is exhausted
+            // !! already in run_assessment_round
             if is_last_iteration {
                 current_assessment.next_move = NextAction {
                     intention: "Assessment budget exhausted.".into(),
@@ -398,6 +400,8 @@ impl Agent {
 
     async fn run_assessment_round ( &mut self, assessment_context: &AssessmentContext ) -> Result<AssessmentArtifact> {
 
+        let is_last_iteration: bool = assessment_context.iteration + 1 >= assessment_context.budget;
+
         let prompt: String = assessment_context.to_prompt();
 
         let generation: GenerationOutput = StreamForwarder::generate(
@@ -420,19 +424,31 @@ impl Agent {
         )?;
 
         // parse response
-        println!("DEBUG response: {}", &response);
+        println!("[AGENT] DEBUG response: {}", &response);
 
-        //let json_str: &str = extract_json(&response)
-        //    .ok_or_else(|| anyhow!("[AGENT] unable to extract json"))?;
-        let json_str = strip_thinking(&response);
+        //let json_str: &str = extract_json(&response).ok_or_else(|| anyhow!("[AGENT] unable to extract json"))?;
+        let json_str: &str = strip_thinking(&response);
 
         // strategist output parsing
-        let strategist_output: StrategistOutput =
-            serde_json::from_str::<StrategistOutput>(
-                json_str
-            )?;
+        let mut strategist_output: StrategistOutput = serde_json::from_str::<StrategistOutput>(json_str)
+            .with_context(|| {
+                "[AGENT] failed to parse StrategistOutput"
+            })?;
+
+        if is_last_iteration {
+            strategist_output.next_move = NextAction {
+                intention: "Assessment budget exhausted.".into(),
+                action   : Action::Finish,
+                target   : None,
+            };
+        }
         
-        println!("DEBUG strategist_output done");
+        println!("[AGENT] DEBUG strategist_output done");
+
+        let response_final: String = serde_json::to_string_pretty(&strategist_output)
+            .context(
+                "[AGENT] failed to serialize StrategistOutput for publication"
+            )?;
 
         let artifact: AssessmentArtifact = AssessmentArtifact {
             iteration           : assessment_context.iteration,
@@ -441,7 +457,7 @@ impl Agent {
             mission_graph       : strategist_output.mission_graph,
         };
 
-        println!("artifact: {:?}", artifact);
+        println!("[AGENT] artifact: {:?}", artifact);
 
         // publish
         {
@@ -449,7 +465,7 @@ impl Agent {
             
             board.publish(BoardMessage {
                 agent    : self.name.clone(),
-                content  : response,
+                content  : response_final,
                 timestamp: Utc::now().timestamp_millis() as u64,
             });
         }
@@ -501,7 +517,7 @@ impl Agent {
     }
 
     async fn execute_file_reader( &self, next_move: &NextAction ) -> Result<ObserverOutput> {
-        let path = next_move
+        let path: &String = next_move
             .target.as_ref()
             .ok_or_else(|| {
                 anyhow!("FileReader requires a target")
