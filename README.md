@@ -17,10 +17,12 @@ Evidence should shape belief.
 Beliefs should remain revisable.  
 Deterministic systems should govern execution.
 
-IronGhost is an experimental distributed cognition architecture built around specialized cognitive roles, *explicit mission knowledge*, independent verification and deterministic execution boundaries.
+**IronGhost is an experimental distributed cognition architecture** built around specialized cognitive roles, *explicit mission knowledge*, independent verification and deterministic execution boundaries.
 
-Rather than asking one model to perceive, remember, reason, verify and decide simultaneously, IronGhost decomposes cognition into narrow state transformations.
-Persistent mission state, evidence and evolving beliefs are maintained outside individual LLM contexts.
+Rather than asking one model to perceive, remember, reason, verify and decide simultaneously, **IronGhost decomposes cognition into narrow state transformations**.
+Mission state, evidence and evolving beliefs are maintained explicitly outside individual LLM contexts, with durable persistence and mission resumption under development.
+
+**IronGhost does not treat interaction history as knowledge**. It maintains an explicit, revisable belief state grounded in source evidence, while specialized cognitive components decide what information to acquire next and deterministic systems retain execution authority.
 
 Raw observations are not treated as mission memory. They are consolidated into explicit **Knowledge Cards** containing claims, epistemic status and evidence provenance. As new evidence arrives, existing knowledge can be reinforced, refined, weakened or refuted.
 
@@ -44,29 +46,24 @@ The Strategist operates on this evolving knowledge state to maintain a compact *
            Mission Knowledge
         Cards / Claims / Evidence
             │           │
-            │           └──────────────┐
-            ▼                          ▼
-      Knowledge Graph              Strategist
-      Belief Topology         Assessment / Attention
-                                        │
-                              ┌─────────┴──────────┐
-                              ▼                    │
-                        Next Observation           │
-                              │                    │
-                              └── knowledge loop ──┘
-                                                  │
-                                                  ▼
-                                              Mission Graph
-                                            Proposed Operations
-                                                  │
-                                                  ▼
-                                            Human Approval
-                                                  │
-                                                  ▼
-                                              Execution DAG
-                                                  │
-                                                  ▼
-                                          Deterministic Execution
+            │           └────────────────┐
+            ▼                            ▼
+      Knowledge Graph                Strategist
+      Belief Topology          Assessment / Attention
+                                         │
+                              ┌──────────┴──────────┐
+                              ▼                     ▼
+                    Information Need          Mission Graph
+                              │              Proposed Operations
+                              ▼                     │
+                          Observer                  ▼
+                              │               Human Approval
+                              ▼                     │
+                        Knowledge Loop              ▼
+                                                Execution DAG
+                                                    │
+                                                    ▼
+                                            Deterministic Execution
 ```
 
 Cognition is distributed across specialized components rather than concentrated inside a single long-lived agent. LLM contexts remain bounded and disposable; continuity is carried by explicit system state.
@@ -74,6 +71,12 @@ Cognition is distributed across specialized components rather than concentrated 
 ## 🎬 Demo video
 
 [![Voir la démo](./screenshots/demo_miniature.png)](https://github.com/user-attachments/assets/82ffeccf-ba36-426b-b21d-a6ecfafab175)
+
+## What's new (Nov 30th, 2026)
+
+- **TCP capabilities for remote services**: IronGhost binary IPC can now run through TCP connections, which allows IronGhost to connect with services running remotely.
+- **New service broker**: `ironghost-services/llm-broker`. The broker serves local UDS endpoints for `overwatch`, and dispatches requests to local or remote AI backends organized in pools of services.
+- **Embedding inference service**: `ironghost-services/embed-service` introduces local embedding inference as a separate service capability. It is intended to support future semantic retrieval over Knowledge Concepts and Claims without making vector similarity part of the authoritative knowledge state.
 
 ## 🏛️ Philosophy: The "Montesquieu-C3" Protocol
 
@@ -123,7 +126,7 @@ IronGhost does not rely on LLM context as the authoritative memory of a mission.
 Persistent mission state is represented explicitly through several complementary structures:
 
 - **Assessment** — compact working memory and global decision state;
-- **Mission Knowledge** — durable consolidated mission knowledge outside individual model contexts;
+- **Mission Knowledge** — consolidated mission knowledge maintained outside individual model contexts;
 - **Knowledge Cards** — concept-level belief state;
 - **Knowledge Claims** — atomic propositions with epistemic status and evidence provenance;
 - **Mission Knowledge Graph** (shown as Knowledge Graph in the Tactical Board) — deterministic projection of concepts, claims and evidence relationships;
@@ -201,13 +204,19 @@ This allows mission knowledge to evolve without treating the complete interactio
 For example:
 
 ```text
-                     ┌─────► Confirmed
-                     │
-Hypothesis ──► Supported ──► Weakened
-     │               │
-     │               └─────► Refuted
-     │
-     └─────────────────────► Undetermined
+            Evidence
+               │
+               ▼
+        Belief Revision
+               │
+    ┌──────────┼───────────┐
+    ▼          ▼           ▼
+Supported   Weakened    Refuted
+    │
+    ▼
+Confirmed
+
+        + Undetermined
 ```
 
 This mechanism is intentionally separate from the Strategist.
@@ -334,7 +343,6 @@ Agents contribute cognitive transformations to mission state. They do not indivi
 
 **Agents do not own mission state. Mission state is externalized into explicit knowledge, assessment and operational structures.**
 
-
 ### 8. Agents, Workers, Sentinels and Executors
 
 IronGhost distinguishes several cognitive and operational roles:
@@ -447,7 +455,7 @@ Each transition crosses an explicit cognitive or deterministic validation bounda
 
 ### 12. Dual-Channel Governance
 
-While traditional AI agent frameworks often grant Large Language Models (LLMs) direct code execution capabilities—creating security and reliability risks, providing agents with more memory and autonomy, IronGhost decouples cognition, orchestration, and execution into strict, isolated boundaries, and follows a "minimal" trust philosophy:
+Some agent architectures give cognitive models direct access to execution runtimes and long-lived context. IronGhost deliberately takes a different approach: cognition, orchestration, and execution are separated by explicit boundaries.
 
 1. **Dual-Channel Governance**:
    * **Cognitive Cooperative Channel (Blackboard)**: A shared forum where cognitive AI agents collaborate, propose strategies, and propose a **Mission Graph**.
@@ -556,10 +564,13 @@ The repository currently exposes the core infrastructure modules:
   * Mission-centric orchestration engine.
   * Manages Mission Graph lifecycle, agent coordination, validation workflows and human-in-the-loop governance.
 
-* **`ironghost-services`** *(C++ / Native)*
-  * High-performance local LLM services.
-  * Binary IPC over Unix Domain Sockets.
-  * Grammar-constrained outputs with GBNF.
+* **`ironghost-services`**
+  * **`llm-services`** *(C++ / Native)*:
+    * High-performance local LLM services.
+    * Binary IPC over Unix Domain Sockets (for local servicing) or TCP (for local or remote servicing).
+    * Grammar-constrained outputs with GBNF.
+  * **`llm-broker`** *(Rust)*: central service hub managing pools of services.
+  * **`embed-service`** *(Rust)*: embedding service.
 
 * **`ironghost-executor`** *(Rust)*
   * Environment-agnostic execution layer.
@@ -587,7 +598,7 @@ The repository currently exposes the core infrastructure modules:
 * Node (used by `Tauri` in dev mode for the desktop app)
 * macOS (Apple Silicon optimized) or Linux
 
-### Building `ironghost-services` (C++)
+### Building `ironghost-services/llm-services` (C++)
 
 #### 1. Install llama.cpp
 
@@ -647,6 +658,10 @@ For example:
 ```
 
 > TODO: future implementations will integrate service deployment, supervision and lifecycle automation.
+
+### Building and running `ironghost-services/llm-broker`
+
+see `ironghost-services/llm-broker/README.md`.
 
 ### Running `ironghost-overwatch` (Rust)
 
@@ -810,9 +825,24 @@ This bypasses the normal Strategist assessment path and is intended primarily fo
 - [ ] Mission graph signatures
 - [ ] RBAC and operator workflow
 - [ ] Formal Mission DSL
-- [ ] Mission Graph persistence
+- [ ] Mission state persistence
+- [ ] Assessment checkpointing
+- [ ] Mission resume / continuation
+- [ ] Investigation trajectory persistence
+- [ ] Mission branching from checkpoints
 - [ ] Mission replay & audit trail
 - [ ] Deterministic policy engine
+
+### Semantic Knowledge Retrieval
+
+- [x] Local embedding inference service
+- [ ] Concept embeddings
+- [ ] Claim embeddings
+- [ ] Semantic concept retrieval
+- [ ] Query concept decomposition
+- [ ] Claim retrieval with provenance
+- [ ] Cross-mission semantic retrieval
+- [ ] Knowledge coverage / novelty estimation
 
 ## 📄 License
 
